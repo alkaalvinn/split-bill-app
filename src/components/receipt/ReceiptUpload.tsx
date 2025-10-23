@@ -21,12 +21,16 @@ export function ReceiptUpload({ onOCRComplete, onError }: ReceiptUploadProps) {
   const cameraInputRef = useRef<HTMLInputElement>(null);
 
   const handleFile = async (file: File) => {
+    console.log('handleFile called with:', file.name, file.type, file.size);
+
     if (!file.type.startsWith('image/')) {
+      console.error('Invalid file type:', file.type);
       onError('Please upload an image file');
       return;
     }
 
     if (file.size > 10 * 1024 * 1024) { // 10MB limit
+      console.error('File too large:', file.size);
       onError('File size must be less than 10MB');
       return;
     }
@@ -35,10 +39,14 @@ export function ReceiptUpload({ onOCRComplete, onError }: ReceiptUploadProps) {
     setProcessing(true);
 
     try {
+      console.log('Calling performOCR...');
       const result = await performOCR(file);
+      console.log('OCR completed successfully:', result);
       onOCRComplete(result);
     } catch (error) {
-      onError('Failed to process receipt. Please try again.');
+      console.error('OCR Error in ReceiptUpload:', error);
+      const errorMessage = error instanceof Error ? error.message : 'Failed to process receipt. Please try again.';
+      onError(errorMessage);
     } finally {
       setProcessing(false);
     }
