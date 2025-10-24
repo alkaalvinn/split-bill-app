@@ -1,11 +1,11 @@
 'use client';
 
-import { useState, useRef } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Label } from '@/components/ui/label';
-import { Upload, Camera, Loader2, X } from 'lucide-react';
-import { performOCR } from '@/lib/ocr';
+import { Upload, Camera, Loader2, X, AlertTriangle, Wifi, WifiOff } from 'lucide-react';
+import { performOCR, checkAPIHealth } from '@/lib/ocr';
 import { ReceiptItem, OCRResult } from '@/types';
 
 interface ReceiptUploadProps {
@@ -17,11 +17,37 @@ export function ReceiptUpload({ onOCRComplete, onError }: ReceiptUploadProps) {
   const [processing, setProcessing] = useState(false);
   const [preview, setPreview] = useState<string | null>(null);
   const [dragActive, setDragActive] = useState(false);
+  const [apiStatus, setApiStatus] = useState<'checking' | 'online' | 'offline'>('checking');
   const fileInputRef = useRef<HTMLInputElement>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
 
+  // Check API health on component mount
+  useEffect(() => {
+    const checkHealth = async () => {
+      setApiStatus('checking');
+      const isOnline = await checkAPIHealth();
+      setApiStatus(isOnline ? 'online' : 'offline');
+
+      if (!isOnline) {
+        onError('OCR service is offline. Please make sure the Flask OCR service is running on http://localhost:5000');
+      }
+    };
+
+    checkHealth();
+
+    // Check API health every 30 seconds
+    const interval = setInterval(checkHealth, 30000);
+    return () => clearInterval(interval);
+  }, [onError]);
+
   const handleFile = async (file: File) => {
     console.log('handleFile called with:', file.name, file.type, file.size);
+
+    // Check if API is available
+    if (apiStatus === 'offline') {
+      onError('OCR service is offline. Please start the Flask OCR service first.');
+      return;
+    }
 
     if (!file.type.startsWith('image/')) {
       console.error('Invalid file type:', file.type);
@@ -29,9 +55,9 @@ export function ReceiptUpload({ onOCRComplete, onError }: ReceiptUploadProps) {
       return;
     }
 
-    if (file.size > 10 * 1024 * 1024) { // 10MB limit
+    if (file.size > 15 * 1024 * 1024) { // 15MB limit (increased for API)
       console.error('File too large:', file.size);
-      onError('File size must be less than 10MB');
+      onError('File size must be less than 15MB');
       return;
     }
 
@@ -39,14 +65,19 @@ export function ReceiptUpload({ onOCRComplete, onError }: ReceiptUploadProps) {
     setProcessing(true);
 
     try {
-      console.log('Calling performOCR...');
+      console.log('Calling OCR API...');
       const result = await performOCR(file);
-      console.log('OCR completed successfully:', result);
+      console.log('OCR API completed successfully:', result);
       onOCRComplete(result);
     } catch (error) {
-      console.error('OCR Error in ReceiptUpload:', error);
+      console.error('OCR API Error in ReceiptUpload:', error);
       const errorMessage = error instanceof Error ? error.message : 'Failed to process receipt. Please try again.';
       onError(errorMessage);
+
+      // Check if API went offline during processing
+      if (errorMessage.includes('Unable to connect') || errorMessage.includes('Network error')) {
+        setApiStatus('offline');
+      }
     } finally {
       setProcessing(false);
     }
@@ -86,6 +117,34 @@ export function ReceiptUpload({ onOCRComplete, onError }: ReceiptUploadProps) {
 
   return (
     <div className="space-y-4">
+      {/* API Status Indicator */}
+      <div className="flex items-center justify-between p-3 rounded-lg bg-gray-50 border">
+        <div className="flex items-center gap-2">
+          {apiStatus === 'checking' && (
+            <Loader2 className="h-4 w-4 animate-spin text-gray-500" />
+          )}
+          {apiStatus === 'online' && (
+            <Wifi className="h-4 w-4 text-green-500" />
+          )}
+          {apiStatus === 'offline' && (
+            <WifiOff className="h-4 w-4 text-red-500" />
+          )}
+          <span className="text-sm font-medium">
+            OCR Service:
+            {apiStatus === 'checking' && ' Checking...'}
+            {apiStatus === 'online' && ' Online'}
+            {apiStatus === 'offline' && ' Offline'}
+          </span>
+        </div>
+
+        {apiStatus === 'offline' && (
+          <div className="flex items-center gap-1 text-xs text-red-600">
+            <AlertTriangle className="h-3 w-3" />
+            <span>Start Flask service at localhost:5000</span>
+          </div>
+        )}
+      </div>
+
       {!preview ? (
         <Card
           className={`border-2 border-dashed transition-colors ${
@@ -112,7 +171,7 @@ export function ReceiptUpload({ onOCRComplete, onError }: ReceiptUploadProps) {
               <Button
                 variant="outline"
                 onClick={() => fileInputRef.current?.click()}
-                disabled={processing}
+                disabled={processing || apiStatus === 'offline'}
               >
                 <Upload className="h-4 w-4 mr-2" />
                 Browse Files
@@ -121,7 +180,7 @@ export function ReceiptUpload({ onOCRComplete, onError }: ReceiptUploadProps) {
               <Button
                 variant="outline"
                 onClick={() => cameraInputRef.current?.click()}
-                disabled={processing}
+                disabled={processing || apiStatus === 'offline'}
               >
                 <Camera className="h-4 w-4 mr-2" />
                 Take Photo
@@ -190,8 +249,9 @@ export function ReceiptUpload({ onOCRComplete, onError }: ReceiptUploadProps) {
         </Card>
       )}
 
-      <div className="text-xs text-gray-500 text-center">
-        Supported formats: JPG, PNG, WebP (Max 10MB)
+      <div className="text-xs text-gray-500 text-center space-y-1">
+        <p>Supported formats: JPEG, PNG, GIF, BMP, TIFF, WebP (Max 15MB)</p>
+        <p>OCR service processes receipts in English and Indonesian</p>
       </div>
     </div>
   );
